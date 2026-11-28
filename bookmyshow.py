@@ -88,18 +88,45 @@ def _price_from(texts: list[str]):
     return None
 
 
+_CODE_RE = re.compile(r"et[0-9a-z]+", re.I)
+_OLD_CODE_RE = re.compile(r"et\d+", re.I)
+
+
+def event_code(url: str, analytics: dict | None = None) -> str | None:
+    """The event's code exactly as BookMyShow writes it.
+
+    Old codes are 'ET' plus digits (ET00499942). Newer ones mix letters in and
+    are lower case (et3x0ifn4v), and the detail API only accepts them in that
+    exact case. Matching digits alone cut 'et3x0ifn4v' down to 'ET3': the
+    detail call then failed (no date for the event) and unrelated events
+    shared one id and overwrote each other.
+    """
+    last = (url or "").split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+    if _CODE_RE.fullmatch(last):
+        return last
+    code = (analytics or {}).get("event_code")
+    return code if isinstance(code, str) and _CODE_RE.fullmatch(code) else None
+
+
+def stable_id(code: str) -> str:
+    """Old-style codes keep the upper-case id they have always been stored
+    under; new-style codes are case-sensitive and kept as written."""
+    return code.upper() if _OLD_CODE_RE.fullmatch(code) else code
+
+
 def normalise(card: dict, city: str) -> Event:
     texts = _text_components(card)
     a = card.get("analytics", {}) or {}
     url = card.get("ctaUrl") or ""
-    code_m = re.search(r"/(ET\d+)", url.upper())
+    code = event_code(url, a)
+    card = {**card, "_event_code": code}       # exact code for the detail call
     title = a.get("title") or (texts[0] if texts else "")
     venue = texts[1] if len(texts) > 1 else None
     price = _price_from(texts)
     image = card.get("image") or (card.get("metaImages") or [{}])[0].get("url") if card.get("metaImages") else card.get("image")
     return Event(
         source="bookmyshow",
-        source_id=code_m.group(1) if code_m else (a.get("id") or url),
+        source_id=stable_id(code) if code else (a.get("id") or url),
         title=title.strip(),
         url=url,
         city=city,
@@ -116,8 +143,8 @@ def normalise(card: dict, city: str) -> Event:
 
 def enrich(session, ev: Event, delay: float = 0.3) -> Event:
     """Second, lazy pass: pull real date/time + lineup from the event detail sheet."""
-    code = ev.source_id
-    if not (isinstance(code, str) and code.upper().startswith("ET")):
+    code = ev.raw.get("_event_code")
+    if not code:
         return ev
     try:
         r = session.get(f"{DETAIL}{code}", params={"isPromoted": "true"}, timeout=30)
