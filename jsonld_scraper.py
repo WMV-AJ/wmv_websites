@@ -196,29 +196,72 @@ def normalise(e: dict, source: str, default_city: str | None) -> Event:
     )
 
 
-def enrich_lineup_from_detail(events, delay: float = 0.4):
-    """For sites whose listing lacks performers (allevents), fetch each event's
-    detail page and pull the schema.org `performer` names from its JSON-LD."""
+def _has_clock(iso) -> bool:
+    return isinstance(iso, str) and "T" in iso
+
+
+def merge_detail(ev: Event, det: dict) -> bool:
+    """Fill `ev` from the JSON-LD on the event's own page.
+
+    A listing is a summary: AllEvents gives a date with no time, a cropped
+    thumbnail and no description; HighApe gives no description, price, address
+    or coordinates. The event page carries all of it. The page wins wherever it
+    says more; nothing the listing had is replaced by nothing.
+
+    Returns True when anything changed.
+    """
+    d = normalise(det, ev.source, ev.city)
+    before = (ev.description, ev.start, ev.end, ev.price, ev.image, ev.venue_lat, ev.venue_address, tuple(ev.lineup))
+
+    if d.description:
+        ev.description = d.description
+    # The page's start is taken when it adds a clock time the listing lacked.
+    if _has_clock(d.start) and not _has_clock(ev.start):
+        ev.start, ev.date_label = d.start, d.start
+    if d.end and (not ev.end or (_has_clock(d.end) and not _has_clock(ev.end))):
+        ev.end = d.end
+    if d.price and not ev.price:
+        ev.price, ev.currency = d.price, d.currency or ev.currency
+    if d.image:
+        ev.image = d.image                 # full-size banner, not the listing crop
+    if ev.venue_lat is None and d.venue_lat is not None and d.venue_lng is not None:
+        ev.venue_lat, ev.venue_lng = d.venue_lat, d.venue_lng
+    if d.venue_address and len(d.venue_address) > len(ev.venue_address or ""):
+        ev.venue_address = d.venue_address
+    performers = _performers(det.get("performer"))
+    if performers:
+        ev.lineup = performers
+    organizer = det.get("organizer")
+    if isinstance(organizer, dict) and organizer.get("name"):
+        ev.raw = {**ev.raw, "organizer": organizer.get("name")}
+
+    return before != (ev.description, ev.start, ev.end, ev.price, ev.image, ev.venue_lat, ev.venue_address, tuple(ev.lineup))
+
+
+def enrich_from_detail(events, delay: float = 0.25):
+    """Fetch each event's own page and merge what its JSON-LD adds.
+    Returns how many events gained something."""
     session = cr.Session(impersonate=IMPERSONATE)
     filled = 0
     for i, ev in enumerate(events, 1):
-        if ev.lineup or not ev.url:
+        if not ev.url:
             continue
         try:
             r = session.get(ev.url, timeout=25)
             if r.status_code == 200:
-                for det in extract_ld_events(r.text):
-                    names = _performers(det.get("performer"))
-                    if names:
-                        ev.lineup = names
-                        filled += 1
-                        break
+                details = extract_ld_events(r.text)
+                if details and merge_detail(ev, details[0]):
+                    filled += 1
         except Exception:
             pass
         if i % 25 == 0:
-            print(f"    detail {i}/{len(events)} ({filled} lineups)", file=sys.stderr)
+            print(f"    detail {i}/{len(events)} ({filled} enriched)", file=sys.stderr)
         time.sleep(delay)
     return filled
+
+
+# Kept under its old name for anything that still imports it.
+enrich_lineup_from_detail = enrich_from_detail
 
 
 def scrape(url_template: str, source: str, city: str | None, pages: int = 1, delay: float = 0.6):
@@ -287,7 +330,8 @@ def main():
     ap.add_argument("--city", default="Bengaluru")
     ap.add_argument("--out", default=None)
     ap.add_argument("--enrich", action="store_true",
-                    help="fetch each event's detail page for lineup (schema.org performer)")
+                    help="fetch each event's own page for description, exact time, price, "
+                         "performers, coordinates and the full-size image")
     args = ap.parse_args()
 
     cfg = SITES[args.site]
@@ -298,9 +342,9 @@ def main():
     print(f"[{args.site}] {args.city} :: {url_tmpl}", file=sys.stderr)
     events = scrape(url_tmpl, args.site, args.city, pages=cfg.get("pages", 1))
     if args.enrich:
-        print(f"[{args.site}] enriching lineup from detail pages...", file=sys.stderr)
-        got = enrich_lineup_from_detail(events)
-        print(f"[{args.site}] +{got} lineups from detail", file=sys.stderr)
+        print(f"[{args.site}] enriching {len(events)} events from their own pages...", file=sys.stderr)
+        got = enrich_from_detail(events)
+        print(f"[{args.site}] {got} enriched from detail", file=sys.stderr)
     n = write_out(events, out)
     print(f"[{args.site}] {n} events -> {out}.json / .csv", file=sys.stderr)
 
