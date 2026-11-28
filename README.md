@@ -18,6 +18,10 @@ demonstrated here — reuse whichever fits a new target.
 | **BookMyShow** | IN | discovery API via `curl_cffi` TLS impersonation | Cloudflare | `bookmyshow.py` |
 | **District** (Zomato) | IN | Playwright intercepts discovery API | Akamai sensor cookie | `district.py` |
 | **Platinumlist** | Gulf/ME | raw HTML parse (listing + detail) | none | `platinumlist.py` |
+| **Eventbrite** | Dubai, IN | search page's embedded `__SERVER_DATA__` JSON, paged | none | `eventbrite.py` |
+| **Ticketmaster UAE** | Dubai | city events JSON API (`/api/search/events/city`) | none | `ticketmaster.py` |
+| **Skillbox** | IN | POST JSON API: all-India list, then one detail call per event for the venue | none | `skillbox.py` |
+| **Virgin Megastore Tickets** | Dubai | Next.js render payload (`self.__next_f`) in the listing HTML | none | `virgin_tickets.py` |
 
 ### The five techniques (reusable playbook)
 1. **Direct JSON/GraphQL API** — probe the site for a hidden backend before anything else. Cheapest possible. (SortMyScene; also RA.co has a public GraphQL API.)
@@ -47,7 +51,17 @@ python3 jsonld_scraper.py highape --city Bengaluru
 python3 bookmyshow.py --path "comedy-shows-bengaluru?daygroups=custom:20260725-20260725" --city Bengaluru
 
 # District — Playwright interception across category hubs
-python3 district.py --categories music,nightlife,comedy,sports,performances --only-city Bengaluru
+python3 district.py --city Delhi        # Bengaluru, Mumbai, Delhi (NCR); pages the discovery API through a real browser
+
+# Eventbrite — Dubai, Bengaluru, Mumbai, "New Delhi" (one NCR search); business listings are dropped
+python3 eventbrite.py --city Dubai
+
+# Ticketmaster UAE / Virgin Megastore Tickets — Dubai
+python3 ticketmaster.py --city Dubai
+python3 virgin_tickets.py --city Dubai
+
+# Skillbox — Bengaluru, Mumbai, Delhi (all NCR towns)
+python3 skillbox.py --city Mumbai
 
 # Platinumlist — Middle East; city = subdomain, currency via cookie
 python3 platinumlist.py --city dubai --currency AED           # all categories, paginated
@@ -81,3 +95,20 @@ description, image, raw
 
 ## Not yet built (candidates)
 RA.co (public GraphQL — easy), Party Hunt (WordPress REST API), Townscript/Explara (SPA, needs API probe). See the technique decision order above.
+
+## Tests
+```bash
+python3 -m pytest tests -q
+```
+Parsers are tested against small hand-built records, never the network.
+
+## Cities per source (as wired in the backend's `CITY_SOURCES`)
+| City | Sources |
+|------|---------|
+| Bangalore | AllEvents, HighApe, BookMyShow, District, SortMyScene, Eventbrite, Skillbox |
+| Mumbai | AllEvents, BookMyShow, District, SortMyScene, Eventbrite, Skillbox |
+| Delhi NCR | AllEvents (New Delhi, Gurgaon, Noida), BookMyShow, District, SortMyScene, Eventbrite, Skillbox |
+| Dubai | Platinumlist, AllEvents, Eventbrite, Ticketmaster UAE, Virgin Megastore Tickets |
+
+HighApe is off for Mumbai and Delhi: its pages for those cities label every event "Bangalore".
+Fever was evaluated and left out: its listings are attractions and gift cards, not dated events.
