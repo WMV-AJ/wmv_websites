@@ -267,10 +267,18 @@ def write_out(events, out):
 
 # --- site registry: add any JSON-LD-friendly site here ---
 SITES = {
-    "allevents": {"url": "https://allevents.in/{city_slug}/all?page={page}", "pages": 5},
+    "allevents": {"url": "https://allevents.in/{city_slug}/all?page={page}", "pages": 5,
+                  # The /all listing carries no Event JSON-LD for these cities;
+                  # the city front page does (one page, about 55 events).
+                  "city_url": {"dubai": "https://allevents.in/dubai"}},
     "highape":   {"url": "https://highape.com/{city_slug}",                  "pages": 1},
 }
-CITY_SLUG = {"allevents": {"bengaluru": "bengaluru"}, "highape": {"bengaluru": "bangalore"}}
+# City name as passed in --city (lowercased) -> the slug the site uses. A city
+# not listed here uses its own lowercased name.
+CITY_SLUG = {
+    "allevents": {"bengaluru": "bengaluru", "new delhi": "new-delhi", "delhi": "new-delhi"},
+    "highape": {"bengaluru": "bangalore", "delhi": "delhi-ncr", "new delhi": "delhi-ncr"},
+}
 
 
 def main():
@@ -284,7 +292,7 @@ def main():
 
     cfg = SITES[args.site]
     slug = CITY_SLUG.get(args.site, {}).get(args.city.lower(), args.city.lower())
-    url_tmpl = cfg["url"].replace("{city_slug}", slug)
+    url_tmpl = cfg.get("city_url", {}).get(args.city.lower()) or cfg["url"].replace("{city_slug}", slug)
     out = args.out or f"{args.site}_{args.city.lower()}"
 
     print(f"[{args.site}] {args.city} :: {url_tmpl}", file=sys.stderr)
