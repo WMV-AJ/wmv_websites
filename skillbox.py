@@ -26,6 +26,7 @@ import time
 from curl_cffi import requests as cr
 
 from schema import Event
+from sortmyscene import parse_lineup_from_title
 
 IMPERSONATE = "chrome124"
 SITE = "https://www.skillboxes.com"
@@ -117,7 +118,9 @@ def normalise(item: dict, detail: dict, cfg: dict) -> Event | None:
         price=price_label(item.get("min_price"), item.get("max_price")),
         currency="INR",
         categories=[category] if category else [],
-        lineup=[a for a in artists if isinstance(a, str) and a.strip()],
+        # Structured artists when the site fills them (it rarely does), else
+        # the same title parse the other sources fall back on.
+        lineup=[a for a in artists if isinstance(a, str) and a.strip()] or parse_lineup_from_title(title),
         description=clean_text(detail.get("event_description")),
         image=image,
         raw={"item": item, "detail": {k: detail.get(k) for k in (

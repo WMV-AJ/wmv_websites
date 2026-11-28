@@ -86,6 +86,12 @@ def test_should_label_the_price(lo, hi, expected):
     assert sb.price_label(lo, hi) == expected
 
 
+def test_should_fall_back_to_the_title_for_the_lineup_when_no_artists_are_listed():
+    item = make_item(artists=[], event_display_name="Techno Night ft. Anna")
+    detail = make_detail(event_display_name="Techno Night ft. Anna")
+    assert sb.normalise(item, detail, MUMBAI).lineup == sb.parse_lineup_from_title("Techno Night ft. Anna")
+
+
 def test_should_keep_only_named_artists():
     item = make_item(artists=[{"name": "Yanamaste"}, {"name": ""}, "Guest"])
     assert sb.normalise(item, make_detail(), MUMBAI).lineup == ["Yanamaste", "Guest"]
