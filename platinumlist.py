@@ -3,7 +3,8 @@
 Platinumlist is pure server-rendered HTML — no JSON-LD, no public API, no data
 island. So we HTML-parse two levels:
   * listing (e.g. /calendar/today or a category): event cards -> title, price, url, id
-  * detail page (per event): venue name + date (not present on the card)
+  * detail page (per event): venue name + date (not present on the card),
+    and the poster image, door time, address and map coordinates
 
 City = subdomain: https://<city>.platinumlist.net  (dubai, abudhabi, doha, ...).
 Prices are geo-localised by the request IP (shows INR from India, AED from UAE).
@@ -31,6 +32,11 @@ _PRICE = re.compile(r'([\d,]+(?:\.\d+)?\s*(?:AED|INR|USD|SAR|QAR))')
 _VENUE = re.compile(r'event-item__venue-name-text[^>]*>\s*([^<]{2,80})<', re.I)
 _DATE = re.compile(r'\b(\d{1,2}\s(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*(?:\s\d{4})?)\b')
 _DESC = re.compile(r'<meta[^>]+name="description"[^>]+content="([^"]{20,600})"', re.I)
+# The rest of what the event page shows and the scraper used to walk past.
+_OG_IMAGE = re.compile(r'<meta[^>]+property="og:image"[^>]+content="([^"]+)"', re.I)
+_MAP_POINT = re.compile(r'google\.com/maps\?q=(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)')
+_ADDRESS = re.compile(r'class="location-block__address"[^>]*>\s*([^<]{4,200})<', re.I)
+_CLOCK = re.compile(r'buy-block__time-value"[^>]*>\s*(\d{1,2}:\d{2})\s*<')
 
 
 def parse_listing(page_html: str, city: str) -> list[dict]:
@@ -69,6 +75,18 @@ def enrich_detail(session, card: dict):
         desc = _DESC.search(h)
         if desc:
             card["description"] = html.unescape(desc.group(1)).strip()
+        img = _OG_IMAGE.search(h)
+        if img:
+            card["image"] = html.unescape(img.group(1)).strip()
+        point = _MAP_POINT.search(h)
+        if point:
+            card["lat"], card["lng"] = float(point.group(1)), float(point.group(2))
+        addr = _ADDRESS.search(h)
+        if addr:
+            card["address"] = html.unescape(addr.group(1)).strip()
+        clock = _CLOCK.search(h)
+        if clock:
+            card["time"] = clock.group(1).zfill(5)       # "Doors: 20:00", local time
         # price fallback if the listing card lacked one
         if not card.get("price"):
             p = _PRICE.search(h)
@@ -116,6 +134,13 @@ def _iso_dates(label: str | None) -> tuple[str | None, str | None]:
     return (out[0] if out else None, out[1] if len(out) > 1 else None)
 
 
+def _with_time(date: str | None, clock: str | None) -> str | None:
+    """'2026-11-28' + '20:00' -> '2026-11-28T20:00:00' (local wall-clock)."""
+    if not date:
+        return None
+    return f"{date}T{clock}:00" if clock else date
+
+
 def normalise(card: dict, city: str) -> Event:
     price = card.get("price")
     cur = None
@@ -129,9 +154,14 @@ def normalise(card: dict, city: str) -> Event:
         url=card["url"],
         city=city.title(),
         venue=card.get("venue"),
-        start=_iso_dates(card.get("date"))[0],
+        venue_lat=card.get("lat"),
+        venue_lng=card.get("lng"),
+        venue_address=card.get("address"),
+        start=_with_time(_iso_dates(card.get("date"))[0], card.get("time")),
         end=_iso_dates(card.get("date"))[1],
         date_label=card.get("date"),
+        start_time=card.get("time"),
+        image=card.get("image"),
         price=price,
         currency=cur,
         categories=[],
