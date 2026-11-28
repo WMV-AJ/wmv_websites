@@ -105,10 +105,14 @@ Parsers are tested against small hand-built records, never the network.
 ## Cities per source (as wired in the backend's `CITY_SOURCES`)
 | City | Sources |
 |------|---------|
-| Bangalore | AllEvents, HighApe, BookMyShow, District, SortMyScene, Eventbrite, Skillbox |
-| Mumbai | AllEvents, BookMyShow, District, SortMyScene, Eventbrite, Skillbox |
-| Delhi NCR | AllEvents (New Delhi, Gurgaon, Noida), BookMyShow, District, SortMyScene, Eventbrite, Skillbox |
-| Dubai | Platinumlist, AllEvents, Eventbrite, Ticketmaster UAE, Virgin Megastore Tickets |
+| Bangalore | AllEvents, HighApe, BookMyShow, District, SortMyScene, Skillbox |
+| Mumbai | AllEvents, BookMyShow, District, SortMyScene, Skillbox |
+| Delhi NCR | AllEvents (New Delhi, Gurgaon, Noida), BookMyShow, District, SortMyScene, Skillbox |
+| Dubai | Platinumlist, AllEvents, Virgin Megastore Tickets |
 
 HighApe is off for Mumbai and Delhi: its pages for those cities label every event "Bangalore".
+**Eventbrite and Ticketmaster UAE are not wired in.** Both scrapers work from a home connection, but
+on 2026-11-28 both sites refused the production server's address (Eventbrite: a "Human Verification"
+page; Ticketmaster: `403 {"response":"block"}`). They are kept here for use from somewhere the sites allow.
+
 Fever was evaluated and left out: its listings are attractions and gift cards, not dated events.
