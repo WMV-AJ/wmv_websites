@@ -132,23 +132,64 @@ def normalise(rec: dict) -> Event:
 DETAIL_EP = "https://sortmyscene.com/events/eventId-v2"
 
 
+def description_text(desc) -> str | None:
+    """The description arrives either as an HTML string (old shape) or as a
+    rich-text object {"blocks": [{"text": ...}, ...]} (current shape)."""
+    if isinstance(desc, dict):
+        desc = "\n".join(blk.get("text", "") for blk in (desc.get("blocks") or []) if isinstance(blk, dict))
+    if not isinstance(desc, str):
+        return None
+    text = re.sub(r"[ \t]+", " ", re.sub(r"<[^>]+>", " ", desc)).strip()
+    return text[:2000] or None
+
+
+def apply_detail(ev, detail: dict) -> None:
+    """Copy what only the detail sheet has onto the event: description,
+    artists, the venue's coordinates and address, and extra images."""
+    text = description_text(detail.get("description"))
+    if text:
+        ev.description = text
+    structured = [a.get("name") if isinstance(a, dict) else a for a in (detail.get("artists") or [])]
+    structured = [a for a in structured if a]
+    if structured:
+        ev.lineup = structured
+    where = detail.get("coordinates") or {}
+    if isinstance(where, dict):
+        try:
+            lat, lng = float(where.get("lat")), float(where.get("long"))
+        except (TypeError, ValueError):
+            lat = lng = None
+        if lat and lng:
+            ev.venue_lat, ev.venue_lng = lat, lng
+        if isinstance(where.get("address"), str) and where["address"].strip():
+            ev.venue_address = where["address"].strip()
+        # Google's own id for the venue: the surest match there is. Kept in the
+        # raw record until the importer has somewhere to put it.
+        if where.get("place_id"):
+            ev.raw["venue_place_id"] = where["place_id"]
+    extra = [i for i in (detail.get("additional_images") or []) if isinstance(i, str) and i]
+    if extra:
+        ev.raw["additional_images"] = extra
+
+
 def enrich_description(session, ev, delay=0.25):
-    """SortMyScene listing carries no description; the detail sheet does.
-    Grab it as raw text for AI to mine (artist names etc.)."""
+    """SortMyScene's listing carries no description, coordinates or address;
+    the detail sheet does.
+
+    The response used to wrap the event as {"event": {...}} and now returns it
+    at the top level. Reading only the old shape is why every SortMyScene row
+    had an empty description; both are accepted here.
+    """
     slug = ev.url.split("/event/")[-1] if ev.url else ""
     if not slug:
         return
     try:
         r = session.post(DETAIL_EP, json={"name": slug, "draft": False}, timeout=25)
         if r.status_code == 200:
-            d = (r.json().get("event") or {})
-            desc = d.get("description")
-            if isinstance(desc, str) and desc.strip():
-                ev.description = re.sub(r"<[^>]+>", " ", desc).strip()[:2000]
-            structured = [a.get("name") if isinstance(a, dict) else a for a in (d.get("artists") or [])]
-            structured = [a for a in structured if a]
-            if structured:
-                ev.lineup = structured
+            body = r.json()
+            detail = body.get("event") if isinstance(body.get("event"), dict) else body
+            if isinstance(detail, dict):
+                apply_detail(ev, detail)
     except Exception:
         pass
     time.sleep(delay)
