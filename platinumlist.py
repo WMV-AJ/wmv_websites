@@ -176,19 +176,39 @@ CATEGORY_PATHS = ["/concert", "/nightlife", "/comedy", "/theatre", "/festival",
                   "/events", "/art-events", "/classical-events", "/calendar/today"]
 
 
+def _listing_cards(session, url, retries=0, wait=6.0):
+    """Cards on one listing page, or None when the page cannot be fetched.
+
+    The site now and then answers a category's first page with a shell that
+    has no events in it (seen from the production server: the same request
+    gives 62 events one minute and 0 the next). An empty FIRST page is
+    therefore retried before the category is written off.
+    """
+    for attempt in range(retries + 1):
+        try:
+            r = session.get(url, timeout=30)
+        except Exception:
+            return None
+        if r.status_code != 200:
+            return None
+        cards = parse_listing(r.text, "")
+        if cards or attempt == retries:
+            return cards
+        print(f"  {url}: no events on the page, retrying in {wait:.0f}s", file=sys.stderr)
+        time.sleep(wait)
+    return []
+
+
 def _fetch_listing_paths(session, base, paths, max_pages=6, delay=0.4):
     """Walk each category with ?page=N until a page yields no new event ids."""
     cards, seen = [], set()
     for path in paths:
         for page in range(1, max_pages + 1):
             url = f"{base}{path}" + (f"?page={page}" if page > 1 else "")
-            try:
-                r = session.get(url, timeout=30)
-            except Exception:
+            listed = _listing_cards(session, url, retries=2 if page == 1 else 0)
+            if listed is None:
                 break
-            if r.status_code != 200:
-                break
-            page_cards = [c for c in parse_listing(r.text, "") if c["id"] not in seen]
+            page_cards = [c for c in listed if c["id"] not in seen]
             for c in page_cards:
                 seen.add(c["id"])
                 cards.append(c)

@@ -63,3 +63,43 @@ def test_should_carry_image_coordinates_address_and_time_into_the_event():
 ])
 def test_should_join_date_and_time_only_when_there_is_a_date(date, clock, expected):
     assert pl._with_time(date, clock) == expected
+
+
+LISTING = '<a href="https://dubai.platinumlist.net/event-tickets/108298/artbat" title="Artbat at Ushuaia">x</a>'
+
+
+class FlakySession:
+    """Answers with each queued page in turn."""
+
+    def __init__(self, pages):
+        self.pages, self.calls = list(pages), 0
+
+    def get(self, url, timeout=None):
+        self.calls += 1
+        text = self.pages.pop(0)
+        return type("R", (), {"status_code": 200 if text is not None else 503, "text": text or ""})()
+
+
+@pytest.fixture
+def no_sleep(monkeypatch):
+    monkeypatch.setattr(pl.time, "sleep", lambda _s: None)
+
+
+def test_should_retry_a_first_page_that_comes_back_empty(no_sleep):
+    session = FlakySession(["<html></html>", LISTING])
+    assert [c["id"] for c in pl._listing_cards(session, "u", retries=2)] == ["108298"]
+
+
+def test_should_give_up_after_the_allowed_retries(no_sleep):
+    session = FlakySession(["", "", ""])
+    assert (pl._listing_cards(session, "u", retries=2), session.calls) == ([], 3)
+
+
+def test_should_not_retry_a_page_that_has_events(no_sleep):
+    session = FlakySession([LISTING, LISTING])
+    pl._listing_cards(session, "u", retries=2)
+    assert session.calls == 1
+
+
+def test_should_report_a_page_that_cannot_be_fetched(no_sleep):
+    assert pl._listing_cards(FlakySession([None]), "u", retries=2) is None
